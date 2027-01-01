@@ -1,0 +1,52 @@
+name: Daily prices
+# Nepal is 5 h 45 min ahead of these times: 5:02 pm and 8:08 pm, Monday to Friday.
+# The second run picks up a day the first one missed, and changes nothing otherwise.
+on:
+  schedule:
+    - cron: "17 11 * * 1-5"
+    - cron: "23 14 * * 1-5"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [agent/fetch.py, agent/brokers.py, .github/workflows/daily.yml]
+permissions:
+  contents: write
+concurrency: daily
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch, check and save
+        run: python3 agent/fetch.py
+      - name: Keep the result
+        run: |
+          mkdir -p prices indices app status
+          git add prices indices app status
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Prices for $(python3 -c 'import json;print(json.load(open("status/latest.json"))["day"])')"
+          git pull --rebase origin main
+          git push
+      # Prices are safe by now. Broker records follow, and a missing day is collected from Merolagani, which takes about 20 minutes
+      - name: Complete the broker records
+        id: brokers
+        if: always()
+        continue-on-error: true
+        run: python3 agent/brokers.py
+      - name: Keep the broker records
+        if: always()
+        run: |
+          mkdir -p floorsheet status
+          git add floorsheet status
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Broker records checked"
+          git pull --rebase origin main
+          git push
+      - name: Say so when a day could not be completed
+        if: steps.brokers.outcome == 'failure'
+        run: exit 1
